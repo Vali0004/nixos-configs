@@ -241,6 +241,9 @@
           agenix.nixosModules.age
           nix-minecraft.nixosModules.minecraft-servers
           nixos-mailserver.nixosModule
+          pterodactyl-wings-nix.nixosModules.pterodactyl-wings
+          modules/pterodactyl.nix
+          modules/nix/remote-deploy.nix
           modules/zfs/zfs-patch.nix
           ./core.nix
           modules/networking/hosts.nix
