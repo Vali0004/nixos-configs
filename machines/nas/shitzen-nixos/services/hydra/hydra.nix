@@ -23,7 +23,9 @@
       '';
     };
 
-    locations."~ ^(/nix-cache-info$|/build/\\d+/download/|/.*\\.narinfo$|/nar/.*)" = lib.mkProxy {
+    # past Anubis: the binary cache, build downloads, and a job's latest download, which redirects to one, so
+    # the site's download links work from curl and wget
+    locations."~ ^(/nix-cache-info$|/build/\\d+/download/|/job/[^/]+/[^/]+/[^/]+/latest/download/|/.*\\.narinfo$|/nar/.*)" = lib.mkProxy {
       ip = "hydra-server";
       hasPort = false;
     };
