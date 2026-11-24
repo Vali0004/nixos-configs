@@ -8,9 +8,5 @@
 
   boot.consoleLogLevel = 0;
 
-  boot.initrd = {
-    verbose = true;
-  };
-
   boot.tmp.useTmpfs = false;
 }

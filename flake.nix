@@ -160,6 +160,13 @@
           machines/personal/e6530/configuration.nix
         ];
       };
+      rkl = {
+        deployment.targetHost = "10.0.0.241";
+        imports = [
+          modules/networking/hosts.nix
+          machines/personal/rkl/configuration.nix
+        ];
+      };
       shitzen-nixos = {
         deployment.targetHost = "10.0.0.4";
         imports = [
@@ -232,6 +239,17 @@
           ./core.nix
           modules/networking/hosts.nix
           machines/personal/e6530/configuration.nix
+        ];
+      };
+      rkl = nixpkgs.lib.nixosSystem {
+        inherit system specialArgs;
+        modules = [
+          ({ nixpkgs.overlays = overlays; })
+          agenix.nixosModules.age
+          modules/nix/remote-deploy.nix
+          ./core.nix
+          modules/networking/hosts.nix
+          machines/personal/rkl/configuration.nix
         ];
       };
       shitzen-nixos = nixpkgs.lib.nixosSystem {
