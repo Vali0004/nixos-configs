@@ -156,6 +156,8 @@
     requires = [ "data-hydra\\x2dcache.mount" ];
     after = [ "data-hydra\\x2dcache.mount" ];
     serviceConfig.ReadWritePaths = [ "/data/hydra-cache" ];
+    # it copies finished outputs into the cache by running nix copy, which has to be on its PATH
+    path = [ config.nix.package ];
   };
   networking.firewall.interfaces.enp3s0.allowedTCPPorts = [ 50051 ];
 
