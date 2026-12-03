@@ -20,6 +20,7 @@
       softdep snd_hda_intel pre: vfio-pci
 
       options rtw89_core disable_ps_mode=y
+      options rtw89_pci disable_clkreq=y disable_aspm_l1=y disable_aspm_l1ss=y
       options v4l2loopback exclusive_caps=1 card_label="Virtual Camera"
     '';
     extraModulePackages = with config.boot.kernelPackages; [
@@ -101,7 +102,7 @@
     copyKernels = true;
     efi = {
       enable = true;
-      enableSecureBoot = true;
+      enableSecureBoot = false; # EAC refuses an enrolled MOK, the eac boot goes through Fedora's shim
     };
     enable = true;
     enableMemtest = true;

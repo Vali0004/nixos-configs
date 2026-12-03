@@ -75,6 +75,8 @@
     gdb
     # Binary hacking
     ghidra
+    # GitHub CLI
+    gh
     # Calculator
     gnome-calculator
     # sed

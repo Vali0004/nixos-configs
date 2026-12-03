@@ -420,11 +420,11 @@
         "nixpkgs": "nixpkgs_5"
       },
       "locked": {
-        "lastModified": 1795211462,
-        "narHash": "sha256-CxV8on4Yyi7Msyoq3IIf1WDXieXqWzjsUp1qzUrzO6Q=",
+        "lastModified": 1795970890,
+        "narHash": "sha256-V09/TipLie6TysGiYQebajMnBeQ5aD6449gAdzpbBik=",
         "owner": "Vali0004",
         "repo": "minecraft-mapper",
-        "rev": "b12c06f7a30d19890f211f54be8ae65359b3f5cc",
+        "rev": "e54d054a347bd6151df1fb5087c7bbec8a9fa78e",
         "type": "github"
       },
       "original": {

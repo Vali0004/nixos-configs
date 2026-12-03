@@ -61,7 +61,7 @@ in {
       };
     };
 
-    programs.gamemode.enable = config.programs.steam.enableGamescope;
+    programs.gamemode.enable = false;
 
     environment.systemPackages = with pkgs; [
       # Wine/Proton Manager/Wrapper

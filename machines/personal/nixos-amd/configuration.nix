@@ -10,11 +10,14 @@
     "${modulesPath}/installer/scan/not-detected.nix"
 
     boot/boot.nix
+    boot/eac.nix
     #boot/nvidia.nix
 
     home-manager/home.nix
 
     programs/agenix.nix
+    programs/appimage.nix
+    programs/nix-ld.nix
     programs/dconf.nix
     programs/gnupg.nix
     programs/nix-index.nix
@@ -197,7 +200,7 @@
     spicetify.enable = true;
     steam = {
       enable = true;
-      enableGamescope = true;
+      enableGamescope = false;
       enableVramMgmt = true;
     };
     unityhub.enable = true;

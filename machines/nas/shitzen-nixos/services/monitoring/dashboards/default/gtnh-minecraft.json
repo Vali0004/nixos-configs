@@ -6645,6 +6645,439 @@
         "showHeader": true,
         "cellHeight": "sm"
       }
+    },
+    {
+      "id": 101,
+      "type": "row",
+      "title": "Food",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 350,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 102,
+      "type": "stat",
+      "title": "Foods in the Pack",
+      "datasource": "prometheus",
+      "gridPos": {
+        "x": 0,
+        "y": 351,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Every food AppleCore knows of, what Spice of Life's food list draws from",
+      "targets": [
+        {
+          "datasource": "prometheus",
+          "editorMode": "code",
+          "expr": "max(foods_known_total{alias=\"$alias\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 103,
+      "type": "stat",
+      "title": "Most Foods Eaten",
+      "datasource": "prometheus",
+      "gridPos": {
+        "x": 6,
+        "y": 351,
+        "w": 6,
+        "h": 4
+      },
+      "description": "The most distinct foods any one player has eaten, what /foodlist size shows",
+      "targets": [
+        {
+          "datasource": "prometheus",
+          "editorMode": "code",
+          "expr": "max(foods_eaten_unique{alias=\"$alias\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 104,
+      "type": "stat",
+      "title": "Craftable Now, Team",
+      "datasource": "prometheus",
+      "gridPos": {
+        "x": 12,
+        "y": 351,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Foods the selected team can make right now from what it holds, with the machines it has. Players in no team count as their own group, player:<name>",
+      "targets": [
+        {
+          "datasource": "prometheus",
+          "editorMode": "code",
+          "expr": "sum(foods_craftable{alias=\"$alias\",group=~\"$team\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 105,
+      "type": "stat",
+      "title": "Craftable, Not Eaten (most)",
+      "datasource": "prometheus",
+      "gridPos": {
+        "x": 18,
+        "y": 351,
+        "w": 6,
+        "h": 4
+      },
+      "description": "The most foods any one player could make right now and hasn't eaten yet: easy Spice of Life progress",
+      "targets": [
+        {
+          "datasource": "prometheus",
+          "editorMode": "code",
+          "expr": "max(foods_craftable_not_eaten{alias=\"$alias\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 106,
+      "type": "bargauge",
+      "title": "Foods Eaten",
+      "datasource": "prometheus",
+      "gridPos": {
+        "x": 0,
+        "y": 355,
+        "w": 8,
+        "h": 10
+      },
+      "description": "Distinct foods each player has eaten (Spice of Life's /foodlist size)",
+      "targets": [
+        {
+          "datasource": "prometheus",
+          "editorMode": "code",
+          "expr": "sort_desc(foods_eaten_unique{alias=\"$alias\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{player}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 107,
+      "type": "bargauge",
+      "title": "Craftable, Not Eaten",
+      "datasource": "prometheus",
+      "gridPos": {
+        "x": 8,
+        "y": 355,
+        "w": 8,
+        "h": 10
+      },
+      "description": "Foods each player could make right now from their team's storage and hasn't eaten. The food planner at /foods/ shows how",
+      "targets": [
+        {
+          "datasource": "prometheus",
+          "editorMode": "code",
+          "expr": "sort_desc(foods_craftable_not_eaten{alias=\"$alias\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{player}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 108,
+      "type": "timeseries",
+      "title": "Foods Eaten over Time",
+      "datasource": "prometheus",
+      "gridPos": {
+        "x": 16,
+        "y": 355,
+        "w": 8,
+        "h": 10
+      },
+      "description": "Distinct foods eaten per player",
+      "targets": [
+        {
+          "datasource": "prometheus",
+          "editorMode": "code",
+          "expr": "foods_eaten_unique{alias=\"$alias\"}",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{player}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 109,
+      "type": "table",
+      "title": "Next Foods to Eat",
+      "datasource": "prometheus",
+      "gridPos": {
+        "x": 0,
+        "y": 365,
+        "w": 24,
+        "h": 12
+      },
+      "description": "Foods each player hasn't eaten that their team can make now. Steps is how many recipes it takes, 0 when one is already held. Fewest steps first. Full plans at https://map.play.lab004.dev/foods/",
+      "targets": [
+        {
+          "datasource": "prometheus",
+          "editorMode": "code",
+          "expr": "max by (player, team, food, hunger) (foods_next_steps{alias=\"$alias\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "player": "Player",
+              "team": "Team",
+              "food": "Food",
+              "hunger": "Hunger",
+              "Value": "Steps"
+            },
+            "indexByName": {
+              "player": 0,
+              "team": 1,
+              "food": 2,
+              "hunger": 3,
+              "Value": 4
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "filterable": true
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Steps",
+            "desc": false
+          }
+        ]
+      }
     }
   ],
   "preload": false,

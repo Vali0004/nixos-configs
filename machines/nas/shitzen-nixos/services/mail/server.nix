@@ -30,6 +30,8 @@
       "vali@lab004.dev" = {
         hashedPasswordFile = config.age.secrets.vali-kursu-dev.path;
         aliases = [
+          "jmcavin@lab004.dev"
+          "contact@lab004.dev"
           "abuse@lab004.dev"
           "admin@lab004.dev"
           "postmaster@lab004.dev"
