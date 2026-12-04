@@ -1,0 +1,1268 @@
+diff --git a/data/autosuspend.hwdb b/data/autosuspend.hwdb
+index dcf2d11..a3bd893 100644
+--- a/data/autosuspend.hwdb
++++ b/data/autosuspend.hwdb
+@@ -71,6 +71,11 @@ usb:v08FFp5501*
+  ID_AUTOSUSPEND=1
+  ID_PERSIST=0
+ 
++# Supported by libfprint driver controlvault
++usb:v0A5Cp5801*
++ ID_AUTOSUSPEND=1
++ ID_PERSIST=0
++
+ # Supported by libfprint driver egis0570
+ usb:v1C7Ap0570*
+ usb:v1C7Ap0571*
+@@ -454,7 +459,6 @@ usb:v06CBp0102*
+ usb:v06CBpCE67*
+ usb:v06CBpCEEF*
+ usb:v08FFp3400*
+-usb:v0A5Cp5801*
+ usb:v0A5Cp5802*
+ usb:v0A5Cp5805*
+ usb:v0A5Cp5834*
+diff --git a/libfprint/drivers/controlvault.c b/libfprint/drivers/controlvault.c
+new file mode 100644
+index 0000000..c2c27e0
+--- /dev/null
++++ b/libfprint/drivers/controlvault.c
+@@ -0,0 +1,1202 @@
++/*
++ * Dell ControlVault (Broadcom BCM5880) match-on-chip driver
++ * Copyright (C) 2026 Vali0004
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++ */
++
++/*
++ * Templates stay on the chip. Enrollment returns a u32 handle, which is
++ * kept in the print. Each enroll or verify runs in its own secure
++ * session, because the chip ends the session after 0x20 and 0x21.
++ *
++ * The chip resets itself if reply frames are left unread after a verify,
++ * so a reader thread keeps an interrupt read pending on 0x85 for as long
++ * as the device is open and pulls every frame off 0x81 straight away.
++ * Protocol work runs in a worker thread with blocking USB calls.
++ */
++
++#define FP_COMPONENT "controlvault"
++
++#include <string.h>
++
++#include <openssl/core_names.h>
++#include <openssl/evp.h>
++#include <openssl/param_build.h>
++#include <openssl/rand.h>
++#include <openssl/rsa.h>
++
++#include "drivers_api.h"
++
++#define EP_OUT  0x01
++#define EP_IN   0x81
++#define EP_INTR 0x85
++
++#define HDR_LEN   44
++#define MAC_LEN   20
++#define NONCE_LEN 20
++#define RSA_LEN   256
++
++#define CMD_OPEN    0x02
++#define CMD_CLOSE   0x04
++#define CMD_ENROLL  0x20
++#define CMD_VERIFY  0x21
++#define CMD_PUBKEY  0x23
++#define CMD_NONCE   0x24
++#define CMD_VERSION 0x39
++
++#define FL_PLAIN    0x0040
++#define FL_SECURE   0x0041
++#define FL_CALLBACK 0x0043
++#define FL_ANSWER   0x0180
++#define MSG_TYPE(f) (((f) >> 7) & 3)
++#define MSG_CALLBACK 1
++#define MSG_REPLY    2
++
++#define ST_OK        0x00
++#define ST_CANCEL    0x2f
++#define ST_NO_MERGE  0x59
++#define ST_BUSY      0x77
++
++#define PROMPT_SWIPE      0x40000
++#define PROMPT_SAMPLE1    0x40002
++#define PROMPT_SAMPLE2    0x40004
++#define PROMPT_SAMPLE3    0x40006
++#define PROMPT_SAMPLE4    0x40008
++#define PROMPT_AGAIN      0x4000a
++#define PROMPT_WAITING    0x4000c
++#define PROMPT_DONE       0x10000
++
++#define OPEN_OPTIONS  0x35
++#define MATCH_FLAGS   0x08
++#define FAR_THRESHOLD 0x346dc
++
++#define ENROLL_SAMPLES 4
++
++/* Fixed IDs: templates belong to the appId/userId pair they were made with. */
++#define APP_ID     "LIBFPRINT-CVAULT"
++#define USER_ID    "LIBFPRINT-CV-USER-01"
++#define PASSPHRASE "libfprint-cv"
++
++#define REPLY_TIMEOUT_MS    8000
++#define CALLBACK_TIMEOUT_MS 30000
++#define ENROLL_LIMIT_S      300
++#define VERIFY_LIMIT_S      120
++#define BUSY_RETRIES        30
++#define MERGE_RETRIES       2
++
++#define PRINT_DATA_VERSION 1
++
++#define SWIPE_HINT "Lightly swipe from the first finger joint toward the fingertip, " \
++  "stop, and lift. Do not apply pressure."
++
++G_DECLARE_FINAL_TYPE (FpiDeviceControlVault, fpi_device_controlvault, FPI,
++                      DEVICE_CONTROLVAULT, FpDevice)
++
++struct _FpiDeviceControlVault
++{
++  FpDevice      parent;
++
++  GMainContext *ctx;
++  GThread      *reader;
++  gint          reader_quit;
++  GAsyncQueue  *frames;
++  GThread      *worker;
++  gint          cancel_req;
++
++  /* secure session, only touched by the worker */
++  guint32       sess;
++  guint32       seq;
++  guint8        aes_key[16];
++  guint8        mac_key[MAC_LEN];
++
++  /* enroll progress, only touched by the worker */
++  gint          stage;
++};
++
++G_DEFINE_TYPE (FpiDeviceControlVault, fpi_device_controlvault, FP_TYPE_DEVICE)
++
++static const FpIdEntry id_table[] = {
++  { .vid = 0x0a5c, .pid = 0x5801 },
++  { .vid = 0, .pid = 0, .driver_data = 0 },
++};
++
++typedef enum {
++  JOB_OPEN,
++  JOB_ENROLL,
++  JOB_VERIFY,
++} JobKind;
++
++typedef struct
++{
++  FpiDeviceControlVault *self;
++  JobKind                kind;
++  guint32                handle;
++  gboolean               matched;
++  GError                *error;
++} Job;
++
++typedef struct
++{
++  FpiDeviceControlVault *self;
++  gint                   stage;
++  gboolean               retry;
++} Progress;
++
++/* Little endian helpers */
++
++static inline guint32
++rd32 (const guint8 *p)
++{
++  return p[0] | (p[1] << 8) | (p[2] << 16) | ((guint32) p[3] << 24);
++}
++
++static inline guint16
++rd16 (const guint8 *p)
++{
++  return p[0] | (p[1] << 8);
++}
++
++static void
++put32 (GByteArray *a, guint32 v)
++{
++  guint8 b[4] = { v, v >> 8, v >> 16, v >> 24 };
++
++  g_byte_array_append (a, b, 4);
++}
++
++static void
++put16 (GByteArray *a, guint16 v)
++{
++  guint8 b[2] = { v, v >> 8 };
++
++  g_byte_array_append (a, b, 2);
++}
++
++static void
++tlv (GByteArray *a, guint32 type, const void *val, guint32 len)
++{
++  static const guint8 zero[4] = { 0 };
++
++  put32 (a, type);
++  put32 (a, len);
++  if (len)
++    g_byte_array_append (a, val, len);
++  g_byte_array_append (a, zero, (4 - len % 4) % 4);
++}
++
++static void
++tlv_u32 (GByteArray *a, guint32 v)
++{
++  guint8 b[4] = { v, v >> 8, v >> 16, v >> 24 };
++
++  tlv (a, 0, b, 4);
++}
++
++/* Output capacity placeholder: 8 bytes, no value. */
++static void
++tlv_cap (GByteArray *a, guint32 cap)
++{
++  put32 (a, 3);
++  put32 (a, cap);
++}
++
++/* Last type-0 u32 in a reply parameter blob, or the first if first is set. */
++static gboolean
++find_u32 (const guint8 *p, gsize len, gboolean first, guint32 *out)
++{
++  gboolean found = FALSE;
++  gsize i = 0;
++
++  while (i + 8 <= len)
++    {
++      guint32 t = rd32 (p + i), l = rd32 (p + i + 4);
++
++      if (l > len - i - 8)
++        break;
++      if (t == 0 && l == 4)
++        {
++          *out = rd32 (p + i + 8);
++          found = TRUE;
++          if (first)
++            break;
++        }
++      i += 8 + l + (4 - l % 4) % 4;
++    }
++  return found;
++}
++
++static void
++build_header (guint8 *h, guint32 tlen, guint16 cmd, guint16 flags,
++              guint32 sess, guint32 status, const guint8 *iv, guint32 plen)
++{
++  g_autoptr(GByteArray) a = g_byte_array_sized_new (HDR_LEN);
++  static const guint8 zero_iv[16] = { 0 };
++
++  put32 (a, 1);
++  put32 (a, tlen);
++  put16 (a, cmd);
++  put16 (a, flags);
++  put16 (a, 2);
++  put16 (a, 0);
++  put32 (a, sess);
++  put32 (a, status);
++  g_byte_array_append (a, iv ? iv : zero_iv, 16);
++  put32 (a, plen);
++  memcpy (h, a->data, HDR_LEN);
++}
++
++/* Crypto */
++
++static gboolean
++sha1 (const guint8 *data, gsize len, guint8 *md)
++{
++  return EVP_Digest (data, len, md, NULL, EVP_sha1 (), NULL) == 1;
++}
++
++static gboolean
++hmac_sha1 (const guint8 *key, const guint8 *data, gsize len, guint8 *out)
++{
++  size_t outlen = 0;
++
++  return EVP_Q_mac (NULL, "HMAC", NULL, "SHA1", NULL, key, MAC_LEN,
++                    data, len, out, MAC_LEN, &outlen) != NULL && outlen == MAC_LEN;
++}
++
++static gboolean
++aes_cbc (const guint8 *key, const guint8 *iv, int enc,
++         const guint8 *in, gsize len, guint8 *out)
++{
++  EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new ();
++  int l1 = 0, l2 = 0;
++  gboolean ok;
++
++  if (!c)
++    return FALSE;
++  ok = EVP_CipherInit_ex (c, EVP_aes_128_cbc (), NULL, key, iv, enc) == 1 &&
++       EVP_CIPHER_CTX_set_padding (c, 0) == 1 &&
++       EVP_CipherUpdate (c, out, &l1, in, len) == 1 &&
++       EVP_CipherFinal_ex (c, out + l1, &l2) == 1 &&
++       (gsize) (l1 + l2) == len;
++  EVP_CIPHER_CTX_free (c);
++  return ok;
++}
++
++/* RSAES-PKCS1-v1_5 with e = 65537, modulus given big endian. */
++static gboolean
++rsa_encrypt (const guint8 *mod_be, const guint8 *in, gsize len, guint8 *out)
++{
++  BIGNUM *n = BN_bin2bn (mod_be, RSA_LEN, NULL);
++  BIGNUM *e = BN_new ();
++  OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new ();
++  OSSL_PARAM *params = NULL;
++  EVP_PKEY_CTX *kctx = NULL, *ectx = NULL;
++  EVP_PKEY *pkey = NULL;
++  size_t outlen = RSA_LEN;
++  gboolean ok = FALSE;
++
++  if (!n || !e || !bld || !BN_set_word (e, 65537))
++    goto out;
++  if (!OSSL_PARAM_BLD_push_BN (bld, OSSL_PKEY_PARAM_RSA_N, n) ||
++      !OSSL_PARAM_BLD_push_BN (bld, OSSL_PKEY_PARAM_RSA_E, e))
++    goto out;
++  params = OSSL_PARAM_BLD_to_param (bld);
++  kctx = EVP_PKEY_CTX_new_from_name (NULL, "RSA", NULL);
++  if (!params || !kctx || EVP_PKEY_fromdata_init (kctx) != 1 ||
++      EVP_PKEY_fromdata (kctx, &pkey, EVP_PKEY_PUBLIC_KEY, params) != 1)
++    goto out;
++  ectx = EVP_PKEY_CTX_new_from_pkey (NULL, pkey, NULL);
++  if (!ectx || EVP_PKEY_encrypt_init (ectx) != 1 ||
++      EVP_PKEY_CTX_set_rsa_padding (ectx, RSA_PKCS1_PADDING) != 1 ||
++      EVP_PKEY_encrypt (ectx, out, &outlen, in, len) != 1)
++    goto out;
++  ok = outlen == RSA_LEN;
++
++out:
++  EVP_PKEY_CTX_free (ectx);
++  EVP_PKEY_free (pkey);
++  EVP_PKEY_CTX_free (kctx);
++  OSSL_PARAM_free (params);
++  OSSL_PARAM_BLD_free (bld);
++  BN_free (e);
++  BN_free (n);
++  return ok;
++}
++
++static void
++reverse (guint8 *p, gsize len)
++{
++  for (gsize i = 0; i < len / 2; i++)
++    {
++      guint8 t = p[i];
++
++      p[i] = p[len - 1 - i];
++      p[len - 1 - i] = t;
++    }
++}
++
++/* Transport */
++
++static gboolean close_done_idle (gpointer data);
++
++static gpointer
++reader_thread (gpointer data)
++{
++  FpiDeviceControlVault *self = data;
++  GUsbDevice *usb = fpi_device_get_usb_device (FP_DEVICE (self));
++
++  while (!g_atomic_int_get (&self->reader_quit))
++    {
++      g_autoptr(GError) err = NULL;
++      guint8 ev[8];
++      gsize got = 0;
++      guint32 type, value;
++      guint8 *buf;
++
++      if (!g_usb_device_interrupt_transfer (usb, EP_INTR, ev, sizeof ev, &got,
++                                            500, NULL, &err))
++        {
++          if (g_error_matches (err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_TIMED_OUT))
++            continue;
++          if (g_error_matches (err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_NO_DEVICE))
++            {
++              fp_warn ("device gone, reader waits for close");
++              while (!g_atomic_int_get (&self->reader_quit))
++                g_usleep (100 * 1000);
++              break;
++            }
++          fp_dbg ("0x85 read error: %s", err->message);
++          g_usleep (100 * 1000);
++          continue;
++        }
++      if (got != sizeof ev)
++        continue;
++
++      type = rd32 (ev);
++      value = rd32 (ev + 4);
++      if (type >= 1 && type <= 4)
++        {
++          fp_dbg ("device event type %u value 0x%x", type, value);
++          continue;
++        }
++      if (value < HDR_LEN || value > 0x40000)
++        {
++          fp_dbg ("odd reply length 0x%x, ignored", value);
++          continue;
++        }
++
++      buf = g_malloc (MAX (value, 64));
++      g_clear_error (&err);
++      if (!g_usb_device_bulk_transfer (usb, EP_IN, buf, MAX (value, 64), &got,
++                                       4000, NULL, &err))
++        {
++          fp_dbg ("0x81 read error: %s", err->message);
++          g_free (buf);
++          continue;
++        }
++      if (got < HDR_LEN)
++        {
++          g_free (buf);
++          continue;
++        }
++      g_async_queue_push (self->frames, g_bytes_new_take (buf, MIN (got, value)));
++    }
++  g_main_context_invoke (self->ctx, close_done_idle, self);
++  return NULL;
++}
++
++/* Drop queued frames until the line has been quiet for quiet_ms. */
++static void
++drain (FpiDeviceControlVault *self, guint quiet_ms, guint max_ms)
++{
++  gint64 end = g_get_monotonic_time () + max_ms * 1000;
++  GBytes *f;
++  guint n = 0;
++
++  while (g_get_monotonic_time () < end &&
++         (f = g_async_queue_timeout_pop (self->frames, quiet_ms * 1000)))
++    {
++      const guint8 *p = g_bytes_get_data (f, NULL);
++
++      fp_dbg ("drained frame cmd 0x%x flags 0x%x status 0x%x",
++              rd16 (p + 8), rd16 (p + 10), rd32 (p + 0x14));
++      g_bytes_unref (f);
++      n++;
++    }
++  if (n)
++    fp_dbg ("drained %u frames", n);
++}
++
++static GBytes *
++recv_frame (FpiDeviceControlVault *self, guint16 cmd, guint timeout_ms, GError **error)
++{
++  gint64 end = g_get_monotonic_time () + (gint64) timeout_ms * 1000;
++
++  for (;;)
++    {
++      gint64 left = end - g_get_monotonic_time ();
++      GBytes *f;
++      const guint8 *p;
++
++      if (left <= 0 ||
++          !(f = g_async_queue_timeout_pop (self->frames, left)))
++        {
++          g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
++                       "no reply to command 0x%x", cmd);
++          return NULL;
++        }
++      p = g_bytes_get_data (f, NULL);
++      if (rd32 (p) == 1 && rd16 (p + 8) == cmd)
++        return f;
++      fp_dbg ("dropping stray frame cmd 0x%x status 0x%x while waiting for 0x%x",
++              rd16 (p + 8), rd32 (p + 0x14), cmd);
++      g_bytes_unref (f);
++    }
++}
++
++static gboolean
++send_raw (FpiDeviceControlVault *self, const guint8 *buf, gsize len, GError **error)
++{
++  GUsbDevice *usb = fpi_device_get_usb_device (FP_DEVICE (self));
++  gsize sent = 0;
++
++  if (!g_usb_device_bulk_transfer (usb, EP_OUT, (guint8 *) buf, len, &sent,
++                                   3000, NULL, error))
++    return FALSE;
++  if (sent != len)
++    {
++      g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO, "short write");
++      return FALSE;
++    }
++  return TRUE;
++}
++
++static GBytes *
++plain_call (FpiDeviceControlVault *self, guint16 cmd, guint16 flags,
++            guint32 sess, const guint8 *body, gsize len, GError **error)
++{
++  g_autofree guint8 *buf = g_malloc (HDR_LEN + len);
++
++  build_header (buf, HDR_LEN + len, cmd, flags, sess, 0, NULL, len);
++  if (len)
++    memcpy (buf + HDR_LEN, body, len);
++  if (!send_raw (self, buf, HDR_LEN + len, error))
++    return NULL;
++  return recv_frame (self, cmd, REPLY_TIMEOUT_MS, error);
++}
++
++/* Secure frames: MAC over header and params and seq, then AES-CBC. */
++static gboolean
++send_secure (FpiDeviceControlVault *self, guint16 cmd, guint16 flags,
++             guint32 status, const guint8 *params, gsize plen, GError **error)
++{
++  gsize clen = (plen + MAC_LEN + 15) / 16 * 16 + 16;
++  g_autofree guint8 *frame = g_malloc0 (HDR_LEN + clen);
++  g_autofree guint8 *pt = g_malloc0 (clen);
++  g_autoptr(GByteArray) m = g_byte_array_new ();
++  guint8 iv[16];
++  guint8 mac[MAC_LEN];
++
++  if (RAND_bytes (iv, sizeof iv) != 1)
++    goto crypto;
++  build_header (frame, HDR_LEN + clen, cmd, flags, self->sess, status, iv, plen);
++
++  g_byte_array_append (m, frame, HDR_LEN);
++  if (plen)
++    g_byte_array_append (m, params, plen);
++  put32 (m, self->seq);
++  if (!hmac_sha1 (self->mac_key, m->data, m->len, mac))
++    goto crypto;
++
++  /* zero pad, then a full block of 0x10, as the Windows host does */
++  if (plen)
++    memcpy (pt, params, plen);
++  memcpy (pt + plen, mac, MAC_LEN);
++  memset (pt + clen - 16, 16, 16);
++  if (!aes_cbc (self->aes_key, iv, 1, pt, clen, frame + HDR_LEN))
++    goto crypto;
++
++  if (!send_raw (self, frame, HDR_LEN + clen, error))
++    return FALSE;
++  self->seq++;
++  return TRUE;
++
++crypto:
++  g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL, "crypto failure");
++  return FALSE;
++}
++
++/*
++ * Decrypt a secure reply and check its MAC. The reply MAC covers the
++ * header with the IV zeroed. Seqs near seq_lo..seq_hi are accepted.
++ * The open reply does not follow this rule, so it is not strict.
++ */
++static GBytes *
++open_reply (FpiDeviceControlVault *self, GBytes *frame,
++            guint32 seq_lo, guint32 seq_hi, gboolean strict, GError **error)
++{
++  gsize flen;
++  const guint8 *p = g_bytes_get_data (frame, &flen);
++  gsize body = flen - HDR_LEN;
++  guint32 plen = rd32 (p + 0x28);
++  g_autofree guint8 *pt = NULL;
++  guint8 hz[HDR_LEN];
++
++  if (body == 0)
++    return g_bytes_new (NULL, 0);
++  if (body % 16 || plen + MAC_LEN > body)
++    {
++      g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
++                   "bad secure reply length");
++      return NULL;
++    }
++  pt = g_malloc (body);
++  if (!aes_cbc (self->aes_key, p + 0x18, 0, p + HDR_LEN, body, pt))
++    {
++      g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL, "crypto failure");
++      return NULL;
++    }
++
++  memcpy (hz, p, HDR_LEN);
++  memset (hz + 0x18, 0, 16);
++  for (guint v = 0; v < 2; v++)
++    for (guint32 s = seq_lo > 0 ? seq_lo - 1 : 0; s <= seq_hi + 1; s++)
++      {
++        g_autoptr(GByteArray) m = g_byte_array_new ();
++        guint8 mac[MAC_LEN];
++
++        g_byte_array_append (m, v ? p : hz, HDR_LEN);
++        g_byte_array_append (m, pt, plen);
++        put32 (m, s);
++        if (hmac_sha1 (self->mac_key, m->data, m->len, mac) &&
++            CRYPTO_memcmp (mac, pt + plen, MAC_LEN) == 0)
++          {
++            if (s != seq_lo || v)
++              fp_dbg ("reply MAC matched at seq %u (range %u..%u)%s",
++                      s, seq_lo, seq_hi, v ? " with IV" : "");
++            return g_bytes_new (pt, plen);
++          }
++      }
++  if (!strict)
++    {
++      fp_dbg ("command 0x%x: reply MAC not checked", rd16 (p + 8));
++      return g_bytes_new (pt, plen);
++    }
++  g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
++               "reply MAC mismatch for command 0x%x", rd16 (p + 8));
++  return NULL;
++}
++
++static GBytes *
++secure_call (FpiDeviceControlVault *self, guint16 cmd, GByteArray *params,
++             guint32 *status, GError **error)
++{
++  guint32 seq = self->seq;
++  g_autoptr(GBytes) f = NULL;
++
++  if (!send_secure (self, cmd, FL_SECURE, 0, params->data, params->len, error))
++    return NULL;
++  if (!(f = recv_frame (self, cmd, REPLY_TIMEOUT_MS, error)))
++    return NULL;
++  *status = rd32 ((const guint8 *) g_bytes_get_data (f, NULL) + 0x14);
++  return open_reply (self, f, seq, seq, cmd != CMD_OPEN, error);
++}
++
++/* Session handling */
++
++static gboolean
++handshake (FpiDeviceControlVault *self, GError **error)
++{
++  guint8 body[NONCE_LEN + 4] = { 0 };
++  guint8 n2[NONCE_LEN];
++  guint8 mod[RSA_LEN], ct[RSA_LEN];
++  guint8 kin[2 * NONCE_LEN];
++  guint8 md[MAC_LEN];
++  static const char blob[] = "CV secure session blob";
++  g_autoptr(GBytes) r = NULL;
++  g_autoptr(GBytes) r2 = NULL;
++  const guint8 *p;
++  gsize len;
++  guint32 st;
++
++  drain (self, 300, 3000);
++
++  if (RAND_bytes (body, NONCE_LEN) != 1 || RAND_bytes (n2, NONCE_LEN) != 1)
++    goto crypto;
++  if (!(r = plain_call (self, CMD_PUBKEY, FL_SECURE, 0, body, sizeof body, error)))
++    return FALSE;
++  p = g_bytes_get_data (r, &len);
++  st = rd32 (p + 0x14);
++  if (st != ST_OK || len < HDR_LEN + 0x140)
++    {
++      g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
++                   "key exchange refused, status 0x%x", st);
++      return FALSE;
++    }
++  self->sess = rd32 (p + 0x10);
++  p += HDR_LEN;
++  memcpy (mod, p, RSA_LEN);
++  reverse (mod, RSA_LEN);
++  memcpy (kin, p + 0x128, NONCE_LEN);
++  self->seq = rd32 (p + 0x13c);
++
++  if (!rsa_encrypt (mod, n2, NONCE_LEN, ct))
++    goto crypto;
++  reverse (ct, RSA_LEN);
++  if (!(r2 = plain_call (self, CMD_NONCE, FL_SECURE, self->sess, ct, RSA_LEN, error)))
++    return FALSE;
++  st = rd32 ((const guint8 *) g_bytes_get_data (r2, NULL) + 0x14);
++  if (st != ST_OK)
++    {
++      g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
++                   "host nonce refused, status 0x%x", st);
++      return FALSE;
++    }
++
++  memcpy (kin + NONCE_LEN, n2, NONCE_LEN);
++  if (!sha1 (kin, sizeof kin, md))
++    goto crypto;
++  memcpy (self->aes_key, md, 16);
++  if (!sha1 ((const guint8 *) blob, sizeof blob, self->mac_key))
++    goto crypto;
++
++  fp_dbg ("secure session 0x%08x seq %u", self->sess, self->seq);
++  return TRUE;
++
++crypto:
++  g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_GENERAL, "crypto failure");
++  return FALSE;
++}
++
++static gboolean
++open_session (FpiDeviceControlVault *self, GError **error)
++{
++  g_autoptr(GByteArray) a = g_byte_array_new ();
++  g_autoptr(GBytes) out = NULL;
++  const guint8 *p;
++  gsize len;
++  guint32 st = 0, h;
++
++  if (!handshake (self, error))
++    return FALSE;
++
++  tlv_u32 (a, OPEN_OPTIONS);
++  tlv (a, 1, APP_ID, strlen (APP_ID));
++  tlv (a, 1, USER_ID, strlen (USER_ID));
++  tlv (a, 1, NULL, 0);
++  if (!(out = secure_call (self, CMD_OPEN, a, &st, error)))
++    return FALSE;
++  if (st != ST_OK)
++    {
++      g_set_error (error, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO,
++                   "session open refused, status 0x%x", st);
++      return FALSE;
++    }
++  p = g_bytes_get_data (out, &len);
++  if (len == 0)
++    self->seq--;          /* an empty open reply does not use up a seq */
++  else if (find_u32 (p, len, TRUE, &h))
++    self->sess = h;
++  fp_dbg ("session 0x%08x open", self->sess);
++  return TRUE;
++}
++
++/*
++ * Close as Windows does: right away, status ignored. The chip then sends
++ * extra frames (one for the finished command, one for the close), which
++ * must be read before anything else goes out.
++ */
++static void
++close_session (FpiDeviceControlVault *self)
++{
++  g_autoptr(GByteArray) a = g_byte_array_new ();
++  g_autoptr(GError) err = NULL;
++
++  tlv_u32 (a, self->sess);
++  if (!send_secure (self, CMD_CLOSE, FL_SECURE, 0, a->data, a->len, &err))
++    fp_dbg ("close: %s", err->message);
++  drain (self, 1000, 4000);
++}
++
++/* Callback commands (0x20, 0x21) */
++
++typedef void (*PromptFunc) (FpiDeviceControlVault *self, guint32 prompt);
++
++static GBytes *
++callback_call (FpiDeviceControlVault *self, guint16 cmd, GByteArray *params,
++               guint limit_s, PromptFunc prompt_cb, guint32 *status, GError **error)
++{
++  gint64 deadline = g_get_monotonic_time () + (gint64) limit_s * G_USEC_PER_SEC;
++  guint32 seq_lo = self->seq;
++  gboolean aborted = FALSE;
++  guint32 last = 0;
++
++  if (!send_secure (self, cmd, FL_CALLBACK, 0, params->data, params->len, error))
++    return NULL;
++
++  for (;;)
++    {
++      g_autoptr(GBytes) f = recv_frame (self, cmd, CALLBACK_TIMEOUT_MS, error);
++      const guint8 *p;
++      guint16 fl;
++      guint32 st, answer = ST_OK;
++
++      if (!f)
++        return NULL;
++      p = g_bytes_get_data (f, NULL);
++      fl = rd16 (p + 10);
++      st = rd32 (p + 0x14);
++
++      if (MSG_TYPE (fl) == MSG_REPLY)
++        {
++          *status = st;
++          fp_dbg ("command 0x%x final status 0x%x", cmd, st);
++          return open_reply (self, f, seq_lo, self->seq, TRUE, error);
++        }
++      if (MSG_TYPE (fl) != MSG_CALLBACK)
++        continue;
++
++      if (st != last)
++        fp_dbg ("command 0x%x prompt 0x%x", cmd, st);
++      last = st;
++      if (prompt_cb)
++        prompt_cb (self, st);
++
++      /* Cancel only through the callback answer. */
++      if (!aborted && (g_atomic_int_get (&self->cancel_req) ||
++                       g_get_monotonic_time () > deadline))
++        {
++          answer = ST_CANCEL;
++          aborted = TRUE;
++          fp_dbg ("command 0x%x: answering cancel", cmd);
++        }
++      if (!send_secure (self, cmd, fl | FL_ANSWER, answer, NULL, 0, error))
++        return NULL;
++    }
++}
++
++/* Main-context hand-off */
++
++static gboolean
++progress_idle (gpointer data)
++{
++  Progress *pr = data;
++  FpDevice *dev = FP_DEVICE (pr->self);
++
++  if (fpi_device_get_current_action (dev) == FPI_DEVICE_ACTION_ENROLL)
++    fpi_device_enroll_progress (dev, pr->stage, NULL,
++                                pr->retry ? fpi_device_retry_new_msg (FP_DEVICE_RETRY_TOO_SHORT, SWIPE_HINT) : NULL);
++  return G_SOURCE_REMOVE;
++}
++
++static void
++report_progress (FpiDeviceControlVault *self, gint stage, gboolean retry)
++{
++  Progress *pr = g_new0 (Progress, 1);
++
++  pr->self = self;
++  pr->stage = stage;
++  pr->retry = retry;
++  g_main_context_invoke_full (self->ctx, G_PRIORITY_DEFAULT, progress_idle, pr, g_free);
++}
++
++static void
++enroll_prompt (FpiDeviceControlVault *self, guint32 prompt)
++{
++  gint done = -1;
++
++  switch (prompt)
++    {
++    case PROMPT_SAMPLE2:
++      done = 1;
++      break;
++
++    case PROMPT_SAMPLE3:
++      done = 2;
++      break;
++
++    case PROMPT_SAMPLE4:
++      done = 3;
++      break;
++
++    case PROMPT_AGAIN:
++      report_progress (self, self->stage, TRUE);
++      return;
++
++    default:
++      return;
++    }
++  if (done > self->stage)
++    {
++      self->stage = done;
++      report_progress (self, done, FALSE);
++    }
++}
++
++static GError *
++status_error (const char *what, guint32 st)
++{
++  if (st == ST_CANCEL)
++    return g_error_new (G_IO_ERROR, G_IO_ERROR_CANCELLED, "%s cancelled", what);
++  return fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO, "%s failed, status 0x%x", what, st);
++}
++
++static void
++do_enroll (Job *job)
++{
++  FpiDeviceControlVault *self = job->self;
++  guint busy = 0, merge = 0;
++
++  self->stage = 0;
++  for (;;)
++    {
++      g_autoptr(GByteArray) a = g_byte_array_new ();
++      g_autoptr(GByteArray) attrs = g_byte_array_new ();
++      g_autoptr(GByteArray) auth = g_byte_array_new ();
++      g_autoptr(GBytes) out = NULL;
++      guint32 st = 0;
++      guint8 n = strlen (PASSPHRASE);
++
++      if (!open_session (self, &job->error))
++        return;
++
++      put16 (attrs, 0);
++      put16 (attrs, 4);
++      put32 (attrs, 4);
++      g_byte_array_append (auth, (const guint8 *) "\x01\x01", 2);
++      put16 (auth, 0x00ff);
++      put16 (auth, 0);
++      put16 (auth, 1 + n);
++      g_byte_array_append (auth, &n, 1);
++      g_byte_array_append (auth, (const guint8 *) PASSPHRASE, n);
++
++      tlv_u32 (a, self->sess);
++      tlv (a, 2, attrs->data, attrs->len);
++      tlv (a, 2, auth->data, auth->len);
++      tlv_cap (a, 0);
++
++      out = callback_call (self, CMD_ENROLL, a, ENROLL_LIMIT_S, enroll_prompt, &st, &job->error);
++      close_session (self);
++      if (!out)
++        return;
++
++      if (st == ST_BUSY && busy++ < BUSY_RETRIES)
++        {
++          g_usleep (500 * 1000);
++          continue;
++        }
++      if (st == ST_NO_MERGE && merge++ < MERGE_RETRIES && !g_atomic_int_get (&self->cancel_req))
++        {
++          fp_info ("enrollment could not be merged, starting over");
++          self->stage = 0;
++          report_progress (self, 0, TRUE);
++          continue;
++        }
++      if (st != ST_OK)
++        {
++          job->error = status_error ("enroll", st);
++          return;
++        }
++      if (!find_u32 (g_bytes_get_data (out, NULL), g_bytes_get_size (out), FALSE, &job->handle))
++        {
++          job->error = fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO, "enroll returned no handle");
++          return;
++        }
++      fp_info ("enrolled template handle 0x%x", job->handle);
++      return;
++    }
++}
++
++static void
++do_verify (Job *job)
++{
++  FpiDeviceControlVault *self = job->self;
++  guint busy = 0;
++  static const guint8 empty2[8] = { 2, 0, 0, 0, 0, 0, 0, 0 };
++
++  for (;;)
++    {
++      g_autoptr(GByteArray) a = g_byte_array_new ();
++      g_autoptr(GBytes) out = NULL;
++      guint32 st = 0, flag = 0;
++
++      if (!open_session (self, &job->error))
++        return;
++
++      tlv_u32 (a, self->sess);
++      tlv_u32 (a, MATCH_FLAGS);
++      tlv_u32 (a, FAR_THRESHOLD);
++      g_byte_array_append (a, empty2, sizeof empty2);   /* no sample: the chip captures */
++      tlv_u32 (a, 0);
++      g_byte_array_append (a, empty2, sizeof empty2);   /* no template blob */
++      tlv_u32 (a, job->handle);
++
++      out = callback_call (self, CMD_VERIFY, a, VERIFY_LIMIT_S, NULL, &st, &job->error);
++      close_session (self);
++      if (!out)
++        return;
++
++      if (st == ST_BUSY && busy++ < BUSY_RETRIES)
++        {
++          g_usleep (500 * 1000);
++          continue;
++        }
++      if (st != ST_OK)
++        {
++          job->error = status_error ("verify", st);
++          return;
++        }
++      if (!find_u32 (g_bytes_get_data (out, NULL), g_bytes_get_size (out), TRUE, &flag))
++        {
++          job->error = fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO, "verify returned no result");
++          return;
++        }
++      job->matched = flag != 0;
++      fp_info ("verify against 0x%x: %s", job->handle, job->matched ? "match" : "no match");
++      return;
++    }
++}
++
++static void
++do_open (Job *job)
++{
++  FpiDeviceControlVault *self = job->self;
++  g_autoptr(GBytes) r = NULL;
++  guint8 arg[12] = { 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0 };
++  const guint8 *p;
++  gsize len;
++
++  drain (self, 300, 3000);
++
++  /* Windows sends 0x39 once after every arrival, before any session. */
++  if (!(r = plain_call (self, CMD_VERSION, FL_PLAIN, 0, arg, sizeof arg, &job->error)))
++    return;
++  p = g_bytes_get_data (r, &len);
++  if (len > HDR_LEN)
++    {
++      g_autofree gchar *txt = g_strndup ((const gchar *) p + HDR_LEN, len - HDR_LEN);
++      g_auto(GStrv) lines = NULL;
++
++      for (gsize i = 0; i < len - HDR_LEN; i++)
++        if (txt[i] == '\0')
++          txt[i] = '\n';
++      lines = g_strsplit (txt, "\n", -1);
++      for (gsize i = 0; lines[i]; i++)
++        if (g_str_has_prefix (lines[i], "USH_RST") || g_str_has_prefix (lines[i], "USH_CV_VER"))
++          fp_dbg ("%s", lines[i]);
++    }
++
++  /* A session round trip proves the key exchange works. */
++  if (!open_session (self, &job->error))
++    return;
++  close_session (self);
++}
++
++static gboolean
++job_done_idle (gpointer data)
++{
++  Job *job = data;
++  FpiDeviceControlVault *self = job->self;
++  FpDevice *dev = FP_DEVICE (self);
++
++  g_thread_join (self->worker);
++  self->worker = NULL;
++
++  switch (job->kind)
++    {
++    case JOB_OPEN:
++      fpi_device_open_complete (dev, job->error);
++      break;
++
++    case JOB_ENROLL:
++      if (job->error)
++        {
++          fpi_device_enroll_complete (dev, NULL, job->error);
++        }
++      else
++        {
++          FpPrint *print = NULL;
++
++          fpi_device_get_enroll_data (dev, &print);
++          fpi_print_set_type (print, FPI_PRINT_RAW);
++          fpi_print_set_device_stored (print, TRUE);
++          g_object_set (print, "fpi-data",
++                        g_variant_new ("(yu)", PRINT_DATA_VERSION, job->handle), NULL);
++          fpi_device_enroll_progress (dev, ENROLL_SAMPLES, NULL, NULL);
++          fpi_device_enroll_complete (dev, g_object_ref (print), NULL);
++        }
++      break;
++
++    case JOB_VERIFY:
++      if (job->error)
++        {
++          fpi_device_verify_complete (dev, job->error);
++        }
++      else
++        {
++          fpi_device_verify_report (dev, job->matched ? FPI_MATCH_SUCCESS : FPI_MATCH_FAIL,
++                                    NULL, NULL);
++          fpi_device_verify_complete (dev, NULL);
++        }
++      break;
++    }
++  g_free (job);
++  return G_SOURCE_REMOVE;
++}
++
++static gpointer
++worker_thread (gpointer data)
++{
++  Job *job = data;
++
++  switch (job->kind)
++    {
++    case JOB_OPEN:
++      do_open (job);
++      break;
++
++    case JOB_ENROLL:
++      do_enroll (job);
++      break;
++
++    case JOB_VERIFY:
++      do_verify (job);
++      break;
++    }
++  if (job->error)
++    fp_warn ("operation failed: %s", job->error->message);
++  g_main_context_invoke (job->self->ctx, job_done_idle, job);
++  return NULL;
++}
++
++static void
++start_job (FpiDeviceControlVault *self, JobKind kind, guint32 handle)
++{
++  Job *job = g_new0 (Job, 1);
++
++  job->self = self;
++  job->kind = kind;
++  job->handle = handle;
++  g_atomic_int_set (&self->cancel_req, 0);
++  self->worker = g_thread_new ("controlvault", worker_thread, job);
++}
++
++/* FpDevice vfuncs */
++
++static void
++dev_open (FpDevice *dev)
++{
++  FpiDeviceControlVault *self = FPI_DEVICE_CONTROLVAULT (dev);
++  g_autoptr(GError) err = NULL;
++
++  if (!g_usb_device_claim_interface (fpi_device_get_usb_device (dev), 0, 0, &err))
++    {
++      fpi_device_open_complete (dev, g_steal_pointer (&err));
++      return;
++    }
++  self->ctx = g_main_context_ref_thread_default ();
++  self->frames = g_async_queue_new_full ((GDestroyNotify) g_bytes_unref);
++  g_atomic_int_set (&self->reader_quit, 0);
++  self->reader = g_thread_new ("controlvault-0x85", reader_thread, self);
++  start_job (self, JOB_OPEN, 0);
++}
++
++/* GUsb completes blocking transfers on the main context, so never block it. */
++static gboolean
++close_done_idle (gpointer data)
++{
++  FpiDeviceControlVault *self = data;
++  FpDevice *dev = FP_DEVICE (self);
++  g_autoptr(GError) err = NULL;
++
++  g_thread_join (self->reader);
++  self->reader = NULL;
++  g_clear_pointer (&self->frames, g_async_queue_unref);
++  g_clear_pointer (&self->ctx, g_main_context_unref);
++  g_usb_device_release_interface (fpi_device_get_usb_device (dev), 0, 0, &err);
++  fpi_device_close_complete (dev, g_steal_pointer (&err));
++  return G_SOURCE_REMOVE;
++}
++
++static void
++dev_close (FpDevice *dev)
++{
++  FpiDeviceControlVault *self = FPI_DEVICE_CONTROLVAULT (dev);
++
++  g_atomic_int_set (&self->reader_quit, 1);
++}
++
++static void
++dev_enroll (FpDevice *dev)
++{
++  start_job (FPI_DEVICE_CONTROLVAULT (dev), JOB_ENROLL, 0);
++}
++
++static void
++dev_verify (FpDevice *dev)
++{
++  FpPrint *print = NULL;
++  g_autoptr(GVariant) data = NULL;
++  guint8 version = 0;
++  guint32 handle = 0;
++
++  fpi_device_get_verify_data (dev, &print);
++  g_object_get (print, "fpi-data", &data, NULL);
++  if (!data || !g_variant_check_format_string (data, "(yu)", FALSE))
++    {
++      fpi_device_verify_complete (dev, fpi_device_error_new (FP_DEVICE_ERROR_DATA_INVALID));
++      return;
++    }
++  g_variant_get (data, "(yu)", &version, &handle);
++  if (version != PRINT_DATA_VERSION)
++    {
++      fpi_device_verify_complete (dev, fpi_device_error_new (FP_DEVICE_ERROR_DATA_INVALID));
++      return;
++    }
++  start_job (FPI_DEVICE_CONTROLVAULT (dev), JOB_VERIFY, handle);
++}
++
++static void
++dev_cancel (FpDevice *dev)
++{
++  g_atomic_int_set (&FPI_DEVICE_CONTROLVAULT (dev)->cancel_req, 1);
++}
++
++static void
++fpi_device_controlvault_init (FpiDeviceControlVault *self)
++{
++}
++
++static void
++fpi_device_controlvault_class_init (FpiDeviceControlVaultClass *klass)
++{
++  FpDeviceClass *dev_class = FP_DEVICE_CLASS (klass);
++
++  dev_class->id = FP_COMPONENT;
++  dev_class->full_name = "Dell ControlVault (Broadcom BCM5880)";
++  dev_class->type = FP_DEVICE_TYPE_USB;
++  dev_class->scan_type = FP_SCAN_TYPE_SWIPE;
++  dev_class->id_table = id_table;
++  dev_class->nr_enroll_stages = ENROLL_SAMPLES;
++  dev_class->temp_hot_seconds = -1;
++
++  dev_class->open = dev_open;
++  dev_class->close = dev_close;
++  dev_class->enroll = dev_enroll;
++  dev_class->verify = dev_verify;
++  dev_class->cancel = dev_cancel;
++
++  fpi_device_class_auto_initialize_features (dev_class);
++}
+diff --git a/libfprint/fprint-list-udev-hwdb.c b/libfprint/fprint-list-udev-hwdb.c
+index 539f3e6..9141cee 100644
+--- a/libfprint/fprint-list-udev-hwdb.c
++++ b/libfprint/fprint-list-udev-hwdb.c
+@@ -103,7 +103,6 @@ static const FpIdEntry allowlist_id_table[] = {
+   { .vid = 0x06cb, .pid = 0xce67 },
+   { .vid = 0x06cb, .pid = 0xceef },
+   { .vid = 0x08ff, .pid = 0x3400 },
+-  { .vid = 0x0a5c, .pid = 0x5801 },
+   { .vid = 0x0a5c, .pid = 0x5802 },
+   { .vid = 0x0a5c, .pid = 0x5805 },
+   { .vid = 0x0a5c, .pid = 0x5834 },
+diff --git a/libfprint/meson.build b/libfprint/meson.build
+index f11533c..d000651 100644
+--- a/libfprint/meson.build
++++ b/libfprint/meson.build
+@@ -139,6 +139,7 @@ driver_sources = {
+     'focaltech_moc' : files('drivers/focaltech_moc/focaltech_moc.c'),
+     'mafpmoc' : files('drivers/mafpmoc/mafpmoc.c'),
+     'secugen' : files('drivers/secugen.c'),
++    'controlvault' : files('drivers/controlvault.c'),
+ }
+ 
+ helper_sources = {
+diff --git a/meson.build b/meson.build
+index ab09dc1..0f0d6ab 100644
+--- a/meson.build
++++ b/meson.build
+@@ -147,6 +147,7 @@ drivers_info = {
+     'focaltech_moc': {},
+     'mafpmoc': {},
+     'secugen': {},
++    'controlvault': { 'helper': ['openssl'] },
+ 
+     # SPI driver (non-optional if SPI is available)
+     'elanspi': { 'spi': true, 'helper': ['udev'], 'optional': not have_spi },

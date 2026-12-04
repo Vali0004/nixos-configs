@@ -59,6 +59,31 @@
 
   services.openssh.enable = true;
 
+  # Fingerprint login on the ControlVault (0a5c:5801, Validity swipe sensor).
+  # Templates live on the chip; the driver is a local libfprint patch.
+  # Swipe: lightly swipe from the first finger joint toward the fingertip,
+  # stop, and lift. Do not apply pressure.
+  # pam_fprintd skips remote sessions, so over ssh sudo asks for the password.
+  nixpkgs.overlays = [
+    (final: prev: {
+      libfprint = prev.libfprint.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./libfprint-controlvault.patch ];
+      });
+    })
+  ];
+
+  services.fprintd.enable = true;
+
+  security.pam.services = {
+    login.fprintAuth = true;
+    sudo.fprintAuth = true;
+  };
+
+  # keep the chip out of USB autosuspend
+  services.udev.extraRules = ''
+    ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0a5c", ATTR{idProduct}=="5801", ATTR{power/control}="on"
+  '';
+
   zfs.enable = false;
 
   zramSwap.enable = true;
