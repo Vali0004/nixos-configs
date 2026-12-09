@@ -17,9 +17,9 @@
     curl
     # Claude - Agentic coding agent
     claude-code
-    cli-proxy-api
+    #cli-proxy-api
     # Codex - Agentic coding agent (ChatGPT)
-    codex
+    #codex
     # Antigravity - Agentic coding agent (Google/Gemini)
     antigravity-cli
     # DNS & IP Tool
@@ -27,7 +27,7 @@
     # dos2unix tool
     dos2unix
     # Discord
-    (discord.override { withVencord = true; })
+    (discord.override { withVencord = false; })
     # Simpler Fastfetch Config
     fastfetch-simple
     # Tool used to check file types
@@ -91,6 +91,8 @@
     ]))
     python314Packages.huggingface-hub
     uv
+    # Minecraft
+    prismlauncher
     # Screen
     screen
     # Verus Miner

@@ -11,13 +11,16 @@
     boot/boot.nix
     home-manager/home.nix
     programs/agenix.nix
+    programs/appimage.nix
     programs/dconf.nix
     programs/gnupg.nix
+    programs/nix-index.nix
     programs/ssh.nix
     #services/windowManager/lxqt-hypr.nix
     #services/windowManager/lxqt-sway.nix
     services/windowManager/dwm.nix
     services/displayManager.nix
+    #services/dnsmasq.nix
     services/picom.nix
     services/prometheus.nix
     services/udev.nix
@@ -133,7 +136,7 @@
     };
     google-chrome.enable = true;
     nemo.enable = true;
-    spicetify.enable = true;
+    #spicetify.enable = true;
     steam.enable = true;
     vscode.enable = true;
     zsh.enable = true;

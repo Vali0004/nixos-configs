@@ -8,6 +8,8 @@
     "sdhci_pci"
   ];
 
+  boot.kernelParams = [ "iomem=relaxed" ];
+
   boot.grub = {
     copyKernels = true;
     efi.enable = true;
