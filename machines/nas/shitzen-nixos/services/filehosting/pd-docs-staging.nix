@@ -16,6 +16,8 @@ let
   stagingDir = "/data/services/pd-docs-staging";
   current = "${stagingDir}/current";
   flakeRef = "git+https://github.com/PureDarwin/puredarwin.github.io?ref=staging-docs";
+  # the top one sits in the page flow, so it's read first without covering the navigation
+  topBanner = ''<div style="padding:8px 12px;background:#b45309;color:#fff;font:15px/1.4 sans-serif;text-align:center"><strong>Staging preview.</strong> PureDarwin 2026.12 is not released yet: the announcement, downloads and links here may change or not work until it is.</div>'';
   banner = ''<div style="position:fixed;bottom:0;left:0;right:0;z-index:9999;padding:6px 12px;background:#b45309;color:#fff;font:14px/1.4 sans-serif;text-align:center">Staging preview of puredarwin.org: not released yet, content may change. Feedback welcome on GitHub.</div>'';
 in
 {
@@ -64,6 +66,9 @@ in
     locations."/".extraConfig = ''
       try_files $uri $uri/ =404;
       sub_filter_once on;
+      # the front page's body has a class, the mdBook pages' doesn't
+      sub_filter '<body>' '<body>${topBanner}';
+      sub_filter '<body class="font-sans">' '<body class="font-sans">${topBanner}';
       sub_filter_types text/html;
       sub_filter '</body>' '${banner}</body>';
     '';
