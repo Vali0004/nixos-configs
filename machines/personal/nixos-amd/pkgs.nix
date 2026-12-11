@@ -101,6 +101,8 @@
     ipsw
     # IRC Client
     irssi
+    # TMate Repalcement
+    upterm
     # Media Player
     jellyfin-media-player
     # JSON parser
