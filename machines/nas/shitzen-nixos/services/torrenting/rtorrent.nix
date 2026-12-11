@@ -16,14 +16,16 @@ let
 
   privateSocket = "/run/rtorrent-private/rpc.sock";
 
-  # PureDarwin releases: a .torrent dropped into watch/pd-release/ seeds the release folder it names from
+  # PureDarwin releases: a .torrent dropped into /data/services/pd-release-torrents seeds the release folder it names from
   # /data/services/pd-releases (served at cdn.lab004.dev/releases/, see filehosting/pd-releases.nix), in place,
   # nothing is copied into the download directory. The torrents carry that folder as their web seed
   pdReleaseDir = "/data/services/pd-releases";
+  # outside rtorrent's own state folder, which vali can't enter, and outside the public releases listing
+  pdReleaseWatch = "/data/services/pd-release-torrents";
   pdReleaseSeed = ''
 
     # PureDarwin release seeding
-    schedule2 = watch_pd_release, 10, 10, ((load.start, (cat, (cfg.watch), "pd-release/*.torrent"), "d.directory.set=${pdReleaseDir}/"))
+    schedule2 = watch_pd_release, 10, 10, ((load.start, "${pdReleaseWatch}/*.torrent", "d.directory.set=${pdReleaseDir}/"))
   '';
 
   mkCfg = { base, downloadDir, peerPort, enableDht ? false, dhtPort ? null, privateMode ? false }: ''
@@ -163,8 +165,8 @@ in {
   };
 
   systemd.tmpfiles.rules = [
-    # the release tool (as vali, in group users) drops release torrents here
-    "d ${publicBase}/watch/pd-release 0775 ${rtUser} users - -"
+    # the release tool drops release torrents here as vali, rtorrent only reads them
+    "d ${pdReleaseWatch} 0755 vali users - -"
     "d /var/lib/rtorrent-private 07507755 ${config.services.rtorrent.user} ${config.services.rtorrent.group} - -"
     "d /var/lib/rtorrent-private/session 0775 ${config.services.rtorrent.user} ${config.services.rtorrent.group} - -"
     "d /var/lib/rtorrent-private/watch 0775 ${config.services.rtorrent.user} ${config.services.rtorrent.group} - -"
