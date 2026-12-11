@@ -30,6 +30,7 @@
     services/filehosting/samba.nix
     services/filehosting/zipline.nix
     services/filehosting/pd-releases.nix
+    services/filehosting/pd-docs-staging.nix
 
     services/mail/server.nix
     services/mail/sogo.nix
