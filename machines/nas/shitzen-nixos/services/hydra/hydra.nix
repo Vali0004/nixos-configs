@@ -111,6 +111,9 @@
       max_output_size = ${toString (1024*1024*1024*3)} # 3gig
       max_concurrent_evals = 1
       evaluator_initial_heap_size = ${toString (1024*1024*1024)} # 1gig
+      # the evaluator budget is workers times this, in MiB: release-gate and sources-tarball outgrew the 4096 default
+      evaluator_workers = 1
+      evaluator_max_memory_size = 12288
       <github_authorization>
         Vali0004 = TOKEN1
         xenon-emu = TOKEN1
