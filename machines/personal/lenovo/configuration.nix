@@ -9,6 +9,7 @@
   imports = [
     "${modulesPath}/installer/scan/not-detected.nix"
     boot/boot.nix
+    boot/pd-gpu.nix
     home-manager/home.nix
     programs/agenix.nix
     programs/appimage.nix
