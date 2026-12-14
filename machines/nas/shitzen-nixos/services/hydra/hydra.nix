@@ -164,6 +164,8 @@
   };
   networking.firewall.interfaces.enp3s0.allowedTCPPorts = [ 50051 ];
 
+  imports = [ ../../../../../modules/services/hydra-builder-patched.nix ];
+
   services.hydra-builder = {
     enable = true;
     queueRunnerAddr = "http://127.0.0.1:50051";

@@ -1,0 +1,53 @@
+--- a/subprojects/hydra-builder/src/utils.rs	2026-12-14 06:52:05.700883331 -0500
++++ b/subprojects/hydra-builder/src/utils.rs	2026-12-14 06:52:05.719187461 -0500
+@@ -34,23 +34,40 @@
+     });
+ 
+     let encoder = CompressionEncoder::new(BufReader::new(raw_reader));
+-    let mut encoded_stream = ReaderStream::new(encoder);
++    let encoded_stream = ReaderStream::new(encoder);
+     let drv = ProtoStorePath::from(drv.clone());
+ 
+     async_stream::stream! {
+         use tokio_stream::StreamExt as _;
+         let mut first = true;
+-        while let Some(chunk) = encoded_stream.next().await {
+-            match chunk {
+-                Ok(bytes) => yield LogChunk {
++        // The encoder hands out a small piece for every little bit of log output, and each one became its own
++        // message and HTTP/2 DATA frame. A chatty build sent them faster than the queue runner wrote the log,
++        // and h2 then closed the whole connection (GOAWAY too_many_data_frames, ENHANCE_YOUR_CALM), which
++        // aborted every build on this builder. Send what arrives within 200 ms, up to 256 pieces, as one chunk.
++        let batches = encoded_stream.chunks_timeout(256, std::time::Duration::from_millis(200));
++        tokio::pin!(batches);
++        while let Some(batch) = batches.next().await {
++            let mut data = bytes::BytesMut::new();
++            let mut failed = false;
++            for chunk in batch {
++                match chunk {
++                    Ok(bytes) => data.extend_from_slice(&bytes),
++                    Err(e) => {
++                        tracing::error!("Failed to compress log chunk: {e}");
++                        failed = true;
++                        break;
++                    }
++                }
++            }
++            if !data.is_empty() {
++                yield LogChunk {
+                     // Only the first chunk needs the drv; server reads it once
+                     drv: if first { first = false; Some(drv.clone()) } else { None },
+-                    data: bytes.into(),
+-                },
+-                Err(e) => {
+-                    tracing::error!("Failed to compress log chunk: {e}");
+-                    break;
+-                }
++                    data: data.freeze().into(),
++                };
++            }
++            if failed {
++                break;
+             }
+         }
+     }

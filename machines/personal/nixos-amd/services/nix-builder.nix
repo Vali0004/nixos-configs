@@ -3,6 +3,8 @@
 # The desktop as a Hydra builder: an agent that connects to the queue runner on shitzen-nixos over gRPC and runs
 # the builds it is given. It is much faster than the NAS, so the queue runner prefers it.
 {
+  imports = [ ../../../../modules/services/hydra-builder-patched.nix ];
+
   services.hydra-builder = {
     enable = true;
     queueRunnerAddr = "http://10.0.0.4:50051";
