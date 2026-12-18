@@ -65,6 +65,8 @@
         cli-proxy-api = llm-agents.packages.${system}.cli-proxy-api;
         claude-code = llm-agents.packages.${system}.claude-code;
         codex = llm-agents.packages.${system}.codex;
+        t3code = llm-agents.packages.${system}.t3code;
+        t3code-desktop = llm-agents.packages.${system}.t3code-desktop;
         chatgpt = llm-agents.packages.${system}.chatgpt;
         minecraft-mapper = minecraft-mapper.packages.${system}.default;
       })

@@ -171,6 +171,10 @@
     command-not-found.enable = true && config.programs.nix-index.enable == false;
     dconf.enable = true;
     element-desktop.enable = true;
+    gravity-well = {
+      enable = true;
+      user = "vali";
+    };
     easyeffects.enable = true;
     git = {
       enable = true;

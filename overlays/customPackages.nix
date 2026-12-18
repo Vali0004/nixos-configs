@@ -11,6 +11,8 @@ self: super: {
   dwmblocks-memory = self.callPackage pkgs/dwmblocks/memory {};
   dwmblocks-network = self.callPackage pkgs/dwmblocks/network {};
   dwmblocks-playerctl = self.callPackage pkgs/dwmblocks/playerctl {};
+  gemini-task-bridge = self.callPackage pkgs/gemini-task-bridge {};
+  gravity-well = self.callPackage pkgs/gravity-well {};
   ida-pro = self.callPackage pkgs/ida-pro {};
   jlink = self.callPackage pkgs/nordic/jlink {};
   kursu-dev-status = self.callPackage pkgs/kursu-dev-status {};

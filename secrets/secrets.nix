@@ -51,6 +51,9 @@ in {
   "vali-kursu-dev.age".publicKeys = keys;
   "whcms-db-pass.age".publicKeys = keys;
   "wireguard.age".publicKeys = keys;
+  "matterbridge.age".publicKeys = ssh_keys ++ [
+    nas-wg-exitnode
+  ];
   "wireguard-server.age".publicKeys = ssh_keys ++ [
     nas-wg-exitnode
   ];

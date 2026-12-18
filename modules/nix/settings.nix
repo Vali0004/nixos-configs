@@ -12,6 +12,7 @@
       ];
       substituters = [
         "https://hydra.lab004.dev"
+        "https://cache.numtide.com"
       ];
       trusted-users = [
         "vali"
@@ -19,6 +20,7 @@
       ];
       trusted-public-keys = [
         "hydra.lab004.dev-1:gPXVaEarmWgIFDuqmpf+9gXetBCC9jxzkZg+CZ8cC+M="
+        "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
       ];
     };
   };

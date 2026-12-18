@@ -15,6 +15,7 @@ in {
     services/nginx.nix
     services/prometheus.nix
     services/status.nix
+    services/matterbridge.nix
     services/toxvpn.nix
   ];
 

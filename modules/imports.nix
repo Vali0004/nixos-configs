@@ -29,6 +29,7 @@
 
     programs/element-desktop.nix
     programs/google-chrome.nix
+    programs/gravity-well.nix
     programs/kde-ark.nix
     programs/nemo.nix
     programs/unityhub.nix
