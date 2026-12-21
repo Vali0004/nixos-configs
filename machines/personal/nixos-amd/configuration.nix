@@ -84,12 +84,6 @@
         "x-systemd.automount"
       ];
     };
-    # Mount #:\
-    "/mnt/e" = {
-      label = "WIN_NIX";
-      fsType = "ntfs";
-      options = ntfs_options;
-    };
     # Mount the NFS
     "/mnt/data" = {
       device = "10.0.0.4:/data";

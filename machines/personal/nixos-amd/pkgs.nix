@@ -30,7 +30,7 @@
     claude-code
     cli-proxy-api
     # Codex - Agentic coding agent (ChatGPT)
-    #codex
+    codex
     # ChatGPT Desktop App
     chatgpt
     # Antigravity - Agentic coding agent (Google/Gemini)
@@ -131,6 +131,8 @@
     minicom
     # Video Player
     mpv
+    # MSDOS Tools
+    mtools
     # Directory info
     ncdu
     # Network tools
@@ -150,17 +152,14 @@
     # Open-source LLM Coding agent
     opencode
     opencode-claude-auth
+    # OpenSSL
+    openssl
     # nix-gaming
     clonehero
     osu-gatari
     osu-stable
     # osu!lazer
     osu-lazer-bin
-    # llama.cpp
-    #(llama-cpp.override { vulkanSupport = true; cudaSupport = false; rocmSupport = true; })
-    #xpu-smi
-    # Intel GPU kernel tracing / hardware counters (pti-gpu)
-    #unitrace
     # PCI Utilities
     pciutils
     # Printable Document Format Toolkit
@@ -216,6 +215,8 @@
     renderdoc
     # Better grep
     ripgrep
+    # Secure Boot Sign Tool
+    sbsigntool
     # Session system
     screen
     # SlimeVR Trackers (VRC)
@@ -269,5 +270,7 @@
     zip
     # Zoom - Meeting software
     zoom-us
+    # Z Compression Standard
+    zstd
   ];
 }

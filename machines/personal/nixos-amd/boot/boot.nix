@@ -62,11 +62,6 @@
       "net.ipv4.ip_forward" = true;
       "net.ipv4.tcp_syncookies" = true;
       "net.ipv6.conf.all.forwarding" = true;
-
-      # NOTE: dev.xe.observation_paranoid cannot be set here. systemd-sysctl
-      # runs before the xe module registers /proc/sys/dev/xe, so the write is
-      # dropped with "No such file or directory". Applied from a udev rule in
-      # services/udev.nix instead.
     };
     kernelParams = [
       #
@@ -84,12 +79,12 @@
       # 0xb013f6500-0xb013fa5b8 has bad bits
       # 0xb013fe500-0xb013fe580 has bad bits
       "memtest=1"
-      ## 384 MiB: 0xab8000000 - 0xacfffffff
-      #"memmap=384M!0xab8000000"
-      ## 192 MiB: 0xb00000000 - 0xb0bffffff
-      #"memmap=192M!0xb00000000"
-      ## 32 MiB: 0xcaa000000 - 0xcabffffff
-      #"memmap=32M!0xca8000000"
+      # 384 MiB: 0xab8000000 - 0xacfffffff
+      "memmap=384M!0xab8000000"
+      # 192 MiB: 0xb00000000 - 0xb0bffffff
+      "memmap=192M!0xb00000000"
+      # 32 MiB: 0xcaa000000 - 0xcabffffff
+      "memmap=32M!0xca8000000"
       "vfio-pci.ids=1002:13c0,1002:1640"
       "iommu=pt"
       "pcie_acs_override=downstream,multifunction"
