@@ -9,10 +9,15 @@
   winetricks,
   wine,
   umu-launcher,
+  coreutils,
+  procps,
+  util-linux,
   proton-osu-bin,
   wineFlags ? "",
   pname ? "osu-stable",
   desktopName ? "osu!stable",
+  # offer it for maps, skins, replays and osu:// links
+  handlesFiles ? true,
   location ? "$HOME/.osu",
   useUmu ? true,
   useGameMode ? false,
@@ -59,6 +64,43 @@
     }:$PATH
     USER="$(whoami)"
     OSU="$WINEPREFIX/drive_c/osu/osu!.exe"
+
+    # maps, skins and replays: osu! wants Windows paths, and only sees files below the home folder
+    args=()
+    for arg in "$@"; do
+      if [[ "$arg" == file://* ]]; then
+        arg="''${arg#file://}"
+        arg="$(printf '%b' "''${arg//%/\\x}")"
+      fi
+      if [ -f "$arg" ]; then
+        arg="$(${coreutils}/bin/realpath "$arg")"
+        if [[ "$arg" != "$HOME"/* ]]; then
+          ${coreutils}/bin/mkdir -p "$WINEPREFIX/drive_c/import"
+          ${coreutils}/bin/cp "$arg" "$WINEPREFIX/drive_c/import/"
+          arg="$WINEPREFIX/drive_c/import/''${arg##*/}"
+        fi
+        arg="Z:''${arg//\//\\}"
+      fi
+      args+=("$arg")
+    done
+    set -- "''${args[@]}"
+
+    # osu! is running: hand them over inside its container, another umu-run waits until the game ends and has a
+    # wineserver of its own
+    running="$(${procps}/bin/pgrep -u "$(${coreutils}/bin/id -u)" -x 'osu!.exe' | ${coreutils}/bin/head -n 1)"
+    if [ $# -gt 0 ] && [ -n "$running" ]; then
+      gameEnv=()
+      while IFS= read -r -d "" var; do
+        case "$var" in
+          WINELOADER=*) loader="''${var#*=}"; gameEnv+=("$var") ;;
+          WINELOADERNOEXEC=* | WINEPRELOADRESERVE=* | WINESERVERSOCKET=*) ;;
+          *) gameEnv+=("$var") ;;
+        esac
+      done < "/proc/$running/environ"
+      exec ${coreutils}/bin/env -i "''${gameEnv[@]}" \
+        ${util-linux}/bin/nsenter -t "$running" -U -m --preserve-credentials \
+        "$loader" 'C:\osu\osu!.exe' "$@"
+    fi
 
     ${
       if useUmu
@@ -113,7 +155,7 @@
     comment = "Rhythm is just a *click* away";
     inherit desktopName;
     categories = ["Game"];
-    mimeTypes = [
+    mimeTypes = lib.optionals handlesFiles [
       "application/x-osu-skin-archive"
       "application/x-osu-replay"
       "application/x-osu-beatmap-archive"

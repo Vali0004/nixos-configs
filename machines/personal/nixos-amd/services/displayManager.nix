@@ -29,6 +29,7 @@ in {
 
   # libinput turns a left+right press into a middle click, which eats double-place binds
   services.libinput.mouse.middleEmulation = false;
+  services.libinput.mouse.accelProfile = "flat";
 
   services.displayManager.sddm = {
     enable = true;

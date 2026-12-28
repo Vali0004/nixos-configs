@@ -31,8 +31,8 @@ self: super: {
     src = super.fetchFromGitHub {
       owner = "Vali0004";
       repo = "dwm-fork";
-      rev = "9b65d842a8995282bda1dc7eec833fd150a0075c";
-      hash = "sha256-oUERkOoBYbp2B2rxPvjUsph1cnTk9KujN4jzudNJHy8=";
+      rev = "8faf554f20600fba8ded3273eed70e8516672efd";
+      hash = "sha256-oMQg1VvnkB81U3dqzz78zTY80JFDomKj5J9VWxjQxBw=";
       #hash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     };
   });

@@ -79,10 +79,10 @@
       # 0xb013f6500-0xb013fa5b8 has bad bits
       # 0xb013fe500-0xb013fe580 has bad bits
       "memtest=1"
-      # 384 MiB: 0xab8000000 - 0xacfffffff
-      "memmap=384M!0xab8000000"
-      # 192 MiB: 0xb00000000 - 0xb0bffffff
-      "memmap=192M!0xb00000000"
+      # 2196 MiB: 0xab8000000 - 0xb413fffff, with 2048M the machine hung at boot
+      # was two fences with a gap, on 2026-12-24 memtest=1 found 88 bad spots in it, 0xaf9aa7960-0xafe3fd3b8
+      # and memtest=17 found 6 more behind it, 0xb16bf7f50-0xb1cbeab80
+      "memmap=2196M!0xab8000000"
       # 32 MiB: 0xcaa000000 - 0xcabffffff
       "memmap=32M!0xca8000000"
       "vfio-pci.ids=1002:13c0,1002:1640"

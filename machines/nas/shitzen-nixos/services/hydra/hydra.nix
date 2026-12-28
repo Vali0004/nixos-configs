@@ -146,6 +146,9 @@
     settings.tokenPaths = [ "/var/lib/hydra/builder-token" ];
     # PureDarwin's kernel and libSystem builds log far more than the 64 MiB default
     settings.maxLogSize = 1024 * 1024 * 1024;
+    # "Static" ignores the builders' maxJobs, so PureDarwin's CI ran 7 builds at once and hung the box.
+    # this honours maxJobs and still backs off under cpu/memory pressure
+    settings.machineFreeFn = "DynamicWithMaxJobLimit";
     # build outputs go to a signed binary cache on the ZFS pool instead of filling the root SSD's /nix/store
     settings.remoteStoreAddr = [ "file:///data/hydra-cache?compression=zstd&secret-key=/var/hydra-lab004-cache-priv-key.pem" ];
   };
@@ -172,7 +175,13 @@
     authorizationFile = "/var/lib/hydra/builder-token";
     settings = {
       speedFactor = 1;
-      maxJobs = 4;
+      # 16 threads and 46 GiB: 3 jobs at 5 cores each leaves room for everything else on the box
+      maxJobs = 3;
+      buildCores = 5;
+      # stop taking jobs well before the machine starts thrashing
+      cpuPsiThreshold = 50.0;
+      memPsiThreshold = 30.0;
+      ioPsiThreshold = 60.0;
       systems = [ "x86_64-linux" "i686-linux" ];
       supportedFeatures = [ "kvm" "nixos-test" "big-parallel" "benchmark" ];
     };

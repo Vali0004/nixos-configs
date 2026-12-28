@@ -21,6 +21,7 @@
     programs/dconf.nix
     programs/gnupg.nix
     programs/nix-index.nix
+    programs/osu.nix
     programs/ssh.nix
 
     services/windowManager/dwm.nix

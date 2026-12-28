@@ -32,6 +32,8 @@ self: super: {
     desktopName = "osu!gatari";
     pname = "osu-gatari";
     launchArgs = "-devserver gatari.pw";
+    # the same install as osu-stable, which opens the files
+    handlesFiles = false;
   };
   patreon-dl-gui = self.callPackage pkgs/patreon-dl-gui {};
   routerd = self.callPackage pkgs/routerd {};

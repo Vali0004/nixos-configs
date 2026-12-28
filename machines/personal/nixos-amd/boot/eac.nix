@@ -27,6 +27,9 @@ let
       "sha256-3wCU38u7vodD/uPc+QDDIj8lDFzDtMPfha2uYOVON/M=")
     (rpm "kernel-modules-${modDirVersion}.rpm" "kernel/${fedoraVersion}/${fedoraRelease}/x86_64"
       "sha256-f6GnjB0DEr4G9+WDjH2Y/ufqipaWPGZOfM9FeTJO1TM=")
+    # xpad for the xbox controller lives in here
+    (rpm "kernel-modules-extra-${modDirVersion}.rpm" "kernel/${fedoraVersion}/${fedoraRelease}/x86_64"
+      "sha256-9rc4Cw+ct0VCBaeJxqgqeM6VCHNr6vmMXIFrXgN00lo=")
   ];
 
   shimRpm = rpm "shim-x64-16.1-10.x86_64.rpm" "shim/16.1/10/x86_64"
@@ -114,7 +117,10 @@ let
   # iommu=pt and its ACS and require-direct overrides are left out rather than overridden,
   # and intel_iommu=on is there because EAC asks for it by name (it does nothing on AMD).
   eacParams = [
-    "memtest=1"
+    "memtest=17"
+    # The bad ram fences of boot.nix, this list replaces the normal one so they have to be here too
+    "memmap=2196M!0xab8000000"
+    "memmap=32M!0xca8000000"
     "vfio-pci.ids=1002:13c0,1002:1640"
     "usbhid.kbpoll=1"
     "boot.shell_on_fail"
