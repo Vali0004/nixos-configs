@@ -30,6 +30,10 @@
       hasPort = false;
     };
 
+    # pd-update's index: the files of the last good channel build. It goes to a download link, which is past Anubis
+    locations."~ ^/channels/unstable/([A-Za-z0-9._-]+)$".return =
+      "302 /job/puredarwin/ci-hydra/channel.unstable/latest/download/$1";
+
     locations."/static/" = {
       alias = "${config.services.hydra.package}/libexec/hydra/root/static/";
     };
